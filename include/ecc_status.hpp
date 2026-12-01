@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstddef>
+
 namespace bitguard {
 
 // Result codes shared by the parity, Hamming and SECDED modules.
@@ -19,6 +21,15 @@ enum class EccStatus {
     Corrected,
     Uncorrectable,
     BadArg
+};
+
+// What a whole-buffer decode found, block by block. The pipeline adds
+// these up for the statistics. A "block" is one codeword: 9 bits for
+// parity, 7 for Hamming(7,4), 72 for SECDED(72,64).
+struct DecodeReport {
+    std::size_t blocks = 0;         // codewords looked at
+    std::size_t corrected = 0;      // had an error that was fixed
+    std::size_t uncorrectable = 0;  // had an error that could not be fixed
 };
 
 }  // namespace bitguard

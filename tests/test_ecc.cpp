@@ -1,5 +1,5 @@
 // Tests for the ECC module (Member 3): parity, Hamming(7,4), SECDED(72,64).
-// Build: g++ -std=c++17 -Wall -Wextra -pedantic -Wshadow -Iinclude
+// Build: g++ -std=c++17 -Wall -Wextra -pedantic -Wshadow -Iinclude -Itests/stubs
 //            tests/test_ecc.cpp src/ecc/parity.cpp -o build/test_ecc
 //        (on Windows add -static so the exe runs without libstdc++-6.dll)
 // Returns 0 if every check passes, 1 otherwise.
@@ -143,6 +143,121 @@ void test_parity_check_bad_arg()
     CHECK(parity::check(0x4B, 0xFF) == EccStatus::BadArg);
 }
 
+// ---- whole-buffer encode / decode ----
+
+// All 256 byte values in order, used as a "covers everything" input.
+Bytes all_bytes()
+{
+    Bytes b;
+    for (unsigned v = 0; v < 256; ++v) {
+        b.push_back(static_cast<std::uint8_t>(v));
+    }
+    return b;
+}
+
+void test_parity_encode_layout()
+{
+    // Worked by hand: 8 data bits, then the parity bit, MSB first.
+    Bytes out;
+    parity::encode({}, out);
+    CHECK(out.empty());
+
+    parity::encode({0x07}, out);                // 0000 0111 1 + 7 pad bits
+    CHECK(out == (Bytes{0x07, 0x80}));
+
+    parity::encode({0x4B}, out);                // 0100 1011 0 + 7 pad bits
+    CHECK(out == (Bytes{0x4B, 0x00}));
+
+    // 00000111 1 01001011 0 -> 0000 0111 | 1010 0101 | 1000 0000
+    parity::encode({0x07, 0x4B}, out);
+    CHECK(out == (Bytes{0x07, 0xA5, 0x80}));
+
+    parity::encode(Bytes(8, 0xFF), out);        // 8 x 9 bits = 72 bits = 9 bytes
+    CHECK(out.size() == 9);
+}
+
+void test_parity_round_trip()
+{
+    Bytes encoded, decoded;
+    DecodeReport r;
+
+    CHECK(parity::decode({}, 0, decoded, r) == EccStatus::Ok);   // empty input
+    CHECK(decoded.empty() && r.blocks == 0);
+
+    const Bytes data = all_bytes();
+    parity::encode(data, encoded);
+    CHECK(parity::decode(encoded, data.size(), decoded, r) == EccStatus::Ok);
+    CHECK(decoded == data);
+    CHECK(r.blocks == 256 && r.corrected == 0 && r.uncorrectable == 0);
+}
+
+void test_parity_decode_every_single_flip()
+{
+    // 256 bytes x 9 bits = 2304 bits = exactly 288 bytes, no padding, so
+    // every stream bit belongs to some block. Flipping any one of them
+    // must make exactly one block fail.
+    const Bytes data = all_bytes();
+    Bytes encoded;
+    parity::encode(data, encoded);
+
+    bool ok = true;
+    for (std::size_t i = 0; i < encoded.size() * 8; ++i) {
+        Bytes damaged = encoded;
+        damaged[i / 8] ^= static_cast<std::uint8_t>(0x80u >> (i % 8));
+        Bytes decoded;
+        DecodeReport r;
+        if (parity::decode(damaged, data.size(), decoded, r) != EccStatus::Uncorrectable
+            || r.uncorrectable != 1 || r.blocks != 256) {
+            ok = false;
+        }
+    }
+    CHECK(ok);
+}
+
+void test_parity_decode_limits()
+{
+    Bytes decoded;
+    DecodeReport r;
+
+    // A flip in the padding is not in any block, so nothing is wrong.
+    CHECK(parity::decode({0x07, 0x81}, 1, decoded, r) == EccStatus::Ok);
+    CHECK(decoded == Bytes{0x07});
+
+    // Two flips in one block: silent corruption (known limit).
+    // 0x07 -> 0x04 (bits 0 and 1 flipped), parity bit unchanged.
+    CHECK(parity::decode({0x04, 0x80}, 1, decoded, r) == EccStatus::Ok);
+    CHECK(decoded == Bytes{0x04});
+
+    // One flip: detected, and the bad byte is handed back unchanged.
+    CHECK(parity::decode({0x06, 0x80}, 1, decoded, r) == EccStatus::Uncorrectable);
+    CHECK(decoded == Bytes{0x06} && r.uncorrectable == 1);
+}
+
+void test_parity_decode_bad_arg()
+{
+    Bytes decoded{0xAA};          // must be emptied on BadArg
+    DecodeReport r;
+    r.blocks = 99;                // must be reset on BadArg
+
+    CHECK(parity::decode({0x07}, 1, decoded, r) == EccStatus::BadArg);    // too short
+    CHECK(decoded.empty() && r.blocks == 0);
+    CHECK(parity::decode({0x07, 0x80, 0x00}, 1, decoded, r) == EccStatus::BadArg);
+    CHECK(parity::decode({}, 1, decoded, r) == EccStatus::BadArg);
+    // 9 * len would overflow size_t: must be refused, not wrap around.
+    CHECK(parity::decode({}, static_cast<std::size_t>(-1), decoded, r) == EccStatus::BadArg);
+}
+
+void test_parity_same_buffer()
+{
+    // encode/decode must work when in and out are the same vector.
+    Bytes buf{0x07, 0x4B};
+    parity::encode(buf, buf);
+    CHECK(buf == (Bytes{0x07, 0xA5, 0x80}));
+    DecodeReport r;
+    CHECK(parity::decode(buf, 2, buf, r) == EccStatus::Ok);
+    CHECK(buf == (Bytes{0x07, 0x4B}));
+}
+
 }  // namespace
 
 int main()
@@ -154,6 +269,12 @@ int main()
     test_parity_check_double_flip_missed();
     test_parity_check_every_flip_count();
     test_parity_check_bad_arg();
+    test_parity_encode_layout();
+    test_parity_round_trip();
+    test_parity_decode_every_single_flip();
+    test_parity_decode_limits();
+    test_parity_decode_bad_arg();
+    test_parity_same_buffer();
 
     std::printf("test_ecc: ");
     return check_summary();
