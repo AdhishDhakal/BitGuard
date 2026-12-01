@@ -1,22 +1,24 @@
-#ifndef ECC_STATUS_H
-#define ECC_STATUS_H
+#pragma once
 
-/*
- * Result codes shared by the parity, Hamming and SECDED modules.
- * The pipeline uses them to tell apart "recovered", "detected" and
- * "silent" corruption (proposal Table 3.3).
- *
- *   ECC_OK            no error was found
- *   ECC_CORRECTED     an error was found and fixed
- *   ECC_UNCORRECTABLE an error was found but cannot be fixed
- *                     (for parity this is every detected error)
- *   ECC_ERR_ARG       bad input: NULL pointer, wrong length, bit not 0/1
- */
-typedef enum {
-    ECC_OK,
-    ECC_CORRECTED,
-    ECC_UNCORRECTABLE,
-    ECC_ERR_ARG
-} ecc_status_t;
+namespace bitguard {
 
-#endif /* ECC_STATUS_H */
+// Result codes shared by the parity, Hamming and SECDED modules.
+// The pipeline uses them to tell apart "recovered", "detected" and
+// "silent" corruption (proposal Table 3.3).
+//
+//   Ok             no error was found
+//   Corrected      an error was found and fixed
+//   Uncorrectable  an error was found but cannot be fixed
+//                  (for parity this is every detected error)
+//   BadArg         bad input: wrong length, a bit that is not 0/1, ...
+//
+// It is an enum class, so the values must be written EccStatus::Ok etc.
+// and they never silently turn into an int.
+enum class EccStatus {
+    Ok,
+    Corrected,
+    Uncorrectable,
+    BadArg
+};
+
+}  // namespace bitguard
