@@ -111,6 +111,32 @@ void test_parity_check_double_flip_missed()
     CHECK(parity::check(b, parity::bit(0x4B)) == EccStatus::Ok);
 }
 
+void test_parity_check_every_flip_count()
+{
+    // An error mask is 9 bits: a 1 means "flip this bit". Bits 0..7
+    // flip the data byte, bit 8 flips the parity bit. Trying all 512
+    // masks on all 256 bytes covers 0 to 9 flips at every position.
+    // Odd number of flips -> must be detected (Uncorrectable).
+    // Even number of flips -> parity can't see it, so Ok (known limit).
+    bool ok = true;
+    for (unsigned v = 0; v < 256; ++v) {
+        const auto original = static_cast<std::uint8_t>(v);
+        const std::uint8_t p = parity::bit(original);
+        for (unsigned mask = 0; mask < 512; ++mask) {
+            const auto b = static_cast<std::uint8_t>(original ^ (mask & 0xFFu));
+            const auto q = static_cast<std::uint8_t>(p ^ (mask >> 8));
+            const unsigned flips = count_ones(static_cast<std::uint8_t>(mask & 0xFFu))
+                                   + (mask >> 8);
+            const EccStatus expected = (flips % 2 == 1) ? EccStatus::Uncorrectable
+                                                        : EccStatus::Ok;
+            if (parity::check(b, q) != expected) {
+                ok = false;
+            }
+        }
+    }
+    CHECK(ok);
+}
+
 void test_parity_check_bad_arg()
 {
     CHECK(parity::check(0x00, 2) == EccStatus::BadArg);
@@ -126,6 +152,7 @@ int main()
     test_parity_check_clean();
     test_parity_check_single_flip();
     test_parity_check_double_flip_missed();
+    test_parity_check_every_flip_count();
     test_parity_check_bad_arg();
 
     std::printf("test_ecc: ");
